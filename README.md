@@ -4,7 +4,7 @@ Type **or say** an element (`carbon`, `Na`, `gold`) or a compound (`water`, `H2O
 
 - **Elements (all 118)** — the nucleus assembles proton by proton, then electrons fly into their Bohr shells. Info card: atomic number, mass, group/period, block, category, electron configuration.
 - **Compounds** — atoms fly in one by one, single/double/triple bonds form, and the molecule settles into its real 3D geometry (CPK colours). Info card: VSEPR shape per centre (AXₙEₘ, hybridisation), bond angles measured from the 3D model, polarity with a dipole arrow, molar mass and a 2D Lewis structure.
-- **Hand control** (webcam, MediaPipe, runs fully in the browser; the camera video is never shown): your hands appear inside the scene as rigged 3D hands (or a neon “Hologram” skeleton). Pinch or close your fist on the model to grab it — it follows your hand's movement and rotation; two-hand pinch spread = zoom; open palm = release, hold = pause / long hold = reset. Mouse/touch orbit always works too.
+- **Hand control** (webcam, MediaPipe, runs fully in the browser; the camera video is never shown): your hands appear inside the scene first-person (seen from behind, as if reaching in) as rigged 3D hands (or a neon “Hologram” skeleton). Pinch or close your fist on the model to grab it — it follows your hand's movement and rotation; two-hand pinch spread = zoom; open palm = release, hold = pause / long hold = reset. Mouse/touch orbit always works too.
 
 ## Run
 

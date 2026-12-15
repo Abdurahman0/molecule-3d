@@ -16,8 +16,8 @@ export interface TrackedHand {
   pinch: number
   gesture: Gesture
   /**
-   * Which hand model to draw. MediaPipe labels assume a mirrored (selfie) image; we feed the raw frame and
-   * then mirror the drawing, so its label matches the chirality of the hand as it appears on screen.
+   * The user's real hand (and the model drawn: hands are shown first-person, seen from behind).
+   * MediaPipe labels assume a mirrored selfie image; we feed the raw frame, so its "Left" is the user's right.
    */
   side: 'left' | 'right'
 }

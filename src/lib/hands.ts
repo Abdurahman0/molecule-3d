@@ -128,7 +128,8 @@ export class HandController {
         y: f![j * 3 + 1].filter(p.y, dt),
         z: f![j * 3 + 2].filter(p.z, dt),
       }))
-      const label = res.handedness?.[i]?.[0]?.categoryName === 'Left' ? 'left' : 'right'
+      // MediaPipe labels assume a mirrored selfie image; we feed the raw frame, so its "Left" is the user's right hand
+      const label = res.handedness?.[i]?.[0]?.categoryName === 'Left' ? 'right' : 'left'
       let sd = this.sides.get(id)
       if (!sd) this.sides.set(id, (sd = { side: label, against: 0 }))
       else if (label !== sd.side) {

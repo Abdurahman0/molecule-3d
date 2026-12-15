@@ -10,7 +10,7 @@ export function HelpOverlay({ onClose }: { onClose: () => void }) {
           <li><b>Mouse / touch</b>: drag = rotate, scroll / pinch = zoom, right-drag / two-finger drag = pan.</li>
         </ol>
         <h3>✋ Hand control (webcam)</h3>
-        <p className="small">Press <b>Enable hand control</b>. Your hands appear <b>inside the 3D scene</b> as realistic 3D hands (mirror-style) — switch to <b>Hologram</b> for the neon skeleton look. No camera video is shown.</p>
+        <p className="small">Press <b>Enable hand control</b>. Your hands appear <b>inside the 3D scene</b> as realistic 3D hands, first-person — like reaching into the scene with your own hands (push your hand toward the screen to reach deeper) — switch to <b>Hologram</b> for the neon skeleton look. No camera video is shown.</p>
         <ul className="gestures">
           <li><span>🤏</span> Pinch while touching the model — grab it; move / turn your hand to move &amp; rotate it</li>
           <li><span>🤏🤏</span> Pinch with both hands, spread / close — zoom</li>

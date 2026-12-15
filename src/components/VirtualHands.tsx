@@ -30,6 +30,10 @@ const PALM_PAUSE = 0.9
 const PALM_RESET = 2.4
 /** hands float in front of the model: their plane sits at this fraction of the camera→target distance */
 const HAND_PLANE = 0.72
+/** depth range of the hand plane (fraction of camera→target distance) and the palm size (image units) that maps to HAND_PLANE */
+const DEPTH_MIN = 0.55
+const DEPTH_MAX = 1.0
+const PALM_REF = 0.16
 
 const COLORS = {
   idle: new THREE.Color('#22d3ee'),
@@ -49,6 +53,8 @@ interface Slot {
   prevQuat: THREE.Quaternion
   palmT: number
   palmStart: number
+  /** smoothed hand-plane depth (fraction of camera→target distance) */
+  depth: number
   lostAt: number
   src: 'pinch' | 'palm'
   palmFired: { pause: boolean; reset: boolean }
@@ -68,6 +74,7 @@ const newSlot = (): Slot => ({
   prevQuat: new THREE.Quaternion(),
   palmT: 0,
   palmStart: 0,
+  depth: HAND_PLANE,
   lostAt: 0,
   src: 'palm',
   palmFired: { pause: false, reset: false },
@@ -126,7 +133,7 @@ export function VirtualHands({ onTogglePause, onReset, onState, style }: Props) 
   const tmp = useMemo(
     () => ({
       o: new THREE.Object3D(), fwd: new THREE.Vector3(), right: new THREE.Vector3(), up: new THREE.Vector3(),
-      origin: new THREE.Vector3(), target: new THREE.Vector3(), a: new THREE.Vector3(), b: new THREE.Vector3(),
+      origin: new THREE.Vector3(), target: new THREE.Vector3(), a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(),
       q: new THREE.Quaternion(), dq: new THREE.Quaternion(), yAxis: new THREE.Vector3(0, 1, 0),
     }),
     [],
@@ -139,22 +146,29 @@ export function VirtualHands({ onTogglePause, onReset, onState, style }: Props) 
     const hands = handStore.hands.slice(0, MAX_HANDS)
     camera.updateMatrixWorld()
 
-    // ---- camera-facing plane that the hands live on (mirror view: user's right = screen right) ----
+    // ---- FIRST-PERSON hands on a camera-facing plane ----
+    // The webcam sees the user's palm. Flipping x (mirror) AND depth = a 180° turn about the vertical axis, so the
+    // on-screen hand is the user's own hand seen from behind (back of the hand toward the viewer, palm into the scene),
+    // with the right hand on the right. Pushing the hand toward the webcam makes it bigger in the image → deeper here.
     const target = controls?.target ?? tmp.target.set(0, 0, 0)
-    const D = camera.position.distanceTo(target) * HAND_PLANE
+    const Dt = camera.position.distanceTo(target)
     camera.getWorldDirection(tmp.fwd)
     tmp.right.setFromMatrixColumn(camera.matrixWorld, 0)
     tmp.up.setFromMatrixColumn(camera.matrixWorld, 1)
-    tmp.origin.copy(camera.position).addScaledVector(tmp.fwd, D)
-    const halfH = D * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
-    const halfW = halfH * camera.aspect
+    const tanH = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
     const va = handStore.videoAspect
-    const S = Math.min(2 * halfH, (2 * halfW) / va) // "contain" the camera frame in the view
-    const toWorld = (p: { x: number; y: number; z: number }, out: THREE.Vector3) =>
-      out.copy(tmp.origin)
+    // frame size at unit depth fraction ("contain" the camera frame in the view)
+    const S1 = Math.min(2 * Dt * tanH, (2 * Dt * tanH * camera.aspect) / va)
+    const toWorld = (p: { x: number; y: number; z: number }, frac: number, out: THREE.Vector3) => {
+      const S = S1 * frac
+      return out.copy(camera.position).addScaledVector(tmp.fwd, Dt * frac)
         .addScaledVector(tmp.right, (0.5 - p.x) * S * va) // mirror x
         .addScaledVector(tmp.up, (0.5 - p.y) * S)
-        .addScaledVector(tmp.fwd, p.z * S * va) // MediaPipe: negative z = closer to the camera
+        .addScaledVector(tmp.fwd, -p.z * S * va) // MediaPipe: negative z = closer to the webcam = deeper into the scene
+    }
+    // screen-space movement → world movement at the model's depth (independent of the hand's own depth)
+    const camDistModel = camera.position.distanceTo(modelInfo.center) || 1
+    const ndc = (v: THREE.Vector3) => tmp.b.copy(v).project(camera)
 
     // assign tracked hands to slots by id (keeps per-hand state stable)
     // a hand missing for a moment (detection dropout) keeps its slot and grab for 150 ms
@@ -193,7 +207,14 @@ export function VirtualHands({ onTogglePause, onReset, onState, style }: Props) 
       }
       // target joint positions, then extra render-side smoothing (interpolates between 30 fps detections)
       const k = s.shown ? 1 - Math.exp(-dt * 22) : 1
-      h.lm.forEach((p, j) => s.joints[j].lerp(toWorld(p, tmp.a), k))
+      const palmSize = Math.hypot((h.lm[9].x - h.lm[0].x) * va, h.lm[9].y - h.lm[0].y) || PALM_REF
+      const wantDepth = THREE.MathUtils.clamp(HAND_PLANE + 1.4 * (palmSize - PALM_REF), DEPTH_MIN, DEPTH_MAX)
+      s.depth = s.shown ? s.depth + (wantDepth - s.depth) * (1 - Math.exp(-dt * 6)) : wantDepth
+      // keep the on-screen hand size roughly steady while it moves in depth (it reaches in, rather than ballooning)
+      const shrink = THREE.MathUtils.clamp(Math.pow(PALM_REF / palmSize, 0.6), 0.6, 1.4)
+      const wrist = toWorld(h.lm[0], s.depth, tmp.c)
+      const Sh = S1 * s.depth * shrink // world size of the camera frame for this hand (hologram joint sizes)
+      h.lm.forEach((p, j) => s.joints[j].lerp(toWorld(p, s.depth, tmp.a).sub(wrist).multiplyScalar(shrink).add(wrist), k))
       s.shown = true
       s.side = h.side ?? 'right'
       if (!wantReal && styleRef.current === 'realistic') setWantReal(true)
@@ -249,7 +270,7 @@ export function VirtualHands({ onTogglePause, onReset, onState, style }: Props) 
         s.joints.forEach((p, j) => {
           tmp.o.position.copy(p)
           tmp.o.quaternion.identity()
-          tmp.o.scale.setScalar((TIPS.has(j) ? 1.35 : 1) * (S / 10))
+          tmp.o.scale.setScalar((TIPS.has(j) ? 1.35 : 1) * (Sh / 10))
           tmp.o.updateMatrix()
           jm.setMatrixAt(j, tmp.o.matrix)
         })
@@ -262,7 +283,7 @@ export function VirtualHands({ onTogglePause, onReset, onState, style }: Props) 
           const len = A.distanceTo(B)
           tmp.o.position.copy(A).add(B).multiplyScalar(0.5)
           tmp.o.quaternion.setFromUnitVectors(tmp.yAxis, tmp.a.copy(B).sub(A).normalize())
-          tmp.o.scale.set(S / 10, len, S / 10)
+          tmp.o.scale.set(Sh / 10, len, Sh / 10)
           tmp.o.updateMatrix()
           bm.setMatrixAt(i, tmp.o.matrix)
         })
@@ -274,28 +295,34 @@ export function VirtualHands({ onTogglePause, onReset, onState, style }: Props) 
         ring.visible = holo && (s.pinching || s.grabbing)
         ring.position.copy(point)
         ring.quaternion.copy(camera.quaternion)
-        ring.scale.setScalar((S / 10) * (s.grabbing ? 2.6 : 1.8))
+        ring.scale.setScalar((Sh / 10) * (s.grabbing ? 2.6 : 1.8))
         ;(ring.material as THREE.MeshBasicMaterial).color.copy(s.color)
       }
     })
 
     // ---- apply interactions to the model ----
     // move only in the screen plane (MediaPipe depth is noisy); the model is farther than the hand plane, so scale up
-    const panBy = (delta: THREE.Vector3) => {
-      view.pan.addScaledVector(tmp.right, delta.dot(tmp.right) / HAND_PLANE)
-      view.pan.addScaledVector(tmp.up, delta.dot(tmp.up) / HAND_PLANE)
+    const panBy = (from: THREE.Vector3, to: THREE.Vector3) => {
+      const a = ndc(from).clone(), b = ndc(to)
+      view.pan.addScaledVector(tmp.right, (b.x - a.x) * camDistModel * tanH * camera.aspect)
+      view.pan.addScaledVector(tmp.up, (b.y - a.y) * camDistModel * tanH)
       if (view.pan.length() > 7) view.pan.setLength(7)
+    }
+    /** aspect-corrected screen distance between two world points */
+    const screenDist = (u: THREE.Vector3, w: THREE.Vector3) => {
+      const a = ndc(u).clone(), b = ndc(w)
+      return Math.hypot((a.x - b.x) * camera.aspect, a.y - b.y)
     }
     const tw = twoHand.current
     const pinchers = active.filter((a) => a.slot.pinching)
     if (pinchers.length === 2) {
       // two-hand pinch: spread / close = zoom; if either hand grabbed the model, it also follows the midpoint
-      const d = pinchers[0].point.distanceTo(pinchers[1].point)
+      const d = screenDist(pinchers[0].point, pinchers[1].point)
       const mid = pinchers[0].point.clone().add(pinchers[1].point).multiplyScalar(0.5)
       if (!tw.active) Object.assign(tw, { active: true, startDist: Math.max(d, 1e-3), startZoom: view.zoom, moving: active.some((a) => a.slot.grabbing) })
       else {
         view.zoom = clampZoom(tw.startZoom * (d / tw.startDist))
-        if (tw.moving) panBy(mid.clone().sub(tw.prevMid))
+        if (tw.moving) panBy(tw.prevMid, mid)
       }
       tw.prevMid.copy(mid)
       action = 'zoom'
@@ -306,7 +333,7 @@ export function VirtualHands({ onTogglePause, onReset, onState, style }: Props) 
       if (grabber) {
         const s = grabber.slot
         // move with the hand (scaled because the model is farther away than the hand plane)
-        panBy(grabber.point.clone().sub(s.prevPoint))
+        panBy(s.prevPoint, grabber.point)
         // rotate with the hand: apply this frame's change in hand orientation
         tmp.dq.copy(grabber.quat).multiply(s.prevQuat.clone().invert())
         if (Number.isFinite(tmp.dq.x + tmp.dq.y + tmp.dq.z + tmp.dq.w)) {

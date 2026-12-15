@@ -23,4 +23,4 @@ Vite 8 + React 19 + TypeScript 7, three.js via @react-three/fiber + drei + postp
 - `#q=<query>` in the URL selects the subject (shareable links).
 
 ## Deploy
-GitHub `Abdurahman0/molecule-3d` (public) → Vercel project `molecule-3d` (scope abdurahmanrahmanbekov-3375's projects); production = `vercel --prod` or git push if connected.
+GitHub `Abdurahman0/molecule-3d` (public) → Vercel project `molecule-3d` (scope abdurahmanrahmanbekov-3375's projects); GitHub connected: push to `main` auto-deploys production → https://molecule-3d-builder.vercel.app (also molecule-3d-puce.vercel.app).

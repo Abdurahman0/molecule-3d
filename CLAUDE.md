@@ -1,0 +1,26 @@
+# Molecule 3D
+
+Showcase web app: type/speak an element or compound → animated 3D build (Bohr atom or VSEPR molecule) + info card; webcam hand-gesture control. No backend.
+
+## Stack
+Vite 8 + React 19 + TypeScript 7, three.js via @react-three/fiber + drei + postprocessing, @mediapipe/tasks-vision (HandLandmarker), Web Speech API. Tests: vitest. Lint: oxlint.
+
+## Commands
+- `npm run dev` / `npm run build` (tsc + vite; `prebuild`/`predev` copy MediaPipe WASM into `public/mediapipe/`, git-ignored) / `npm test` / `npm run lint`
+- `npm run data:molecules` — re-fetch curated molecules from PubChem → `src/data/molecules.json`
+- `python3 scripts/build-elements.py <PeriodicTableJSON.json>` → `src/data/elements.json`
+
+## Structure
+- `src/lib/chem.ts` — formula parsing, Hill formula, lone pairs, VSEPR per centre, angles, dipole (bond-EN vector sum), principal-axes centring, SDF parser
+- `src/lib/resolve.ts` — query → element / curated molecule / PubChem (name, then formula); spoken-formula normalisation
+- `src/lib/hands.ts` — MediaPipe loop + gesture classifier (pinch/fist/palm) → callbacks; `src/lib/view.ts` — gesture-driven model transform
+- `src/components/` — `Scene` (canvas, lights, bloom, shared clock), `AtomBuild`, `MoleculeBuild`, `InfoCard`, `Lewis` (SVG), `HandPanel` (lazy-loaded), `HelpOverlay`
+- `public/models/hand_landmarker.task` — self-hosted model; `public/fonts/` — Noto Sans for 3D labels (no CDN at runtime except PubChem)
+
+## Conventions
+- All chemistry values come from data files or PubChem; geometry facts (shape, angles, polarity) are computed from coordinates, not hard-coded. Only exception: VSEPR-generated molecules in `fetch-molecules.mjs` (GEN list) for species PubChem has no 3D conformer for.
+- English UI. Dark glass style in `src/App.css`; mobile breakpoint 760px (info card becomes bottom sheet).
+- `#q=<query>` in the URL selects the subject (shareable links).
+
+## Deploy
+GitHub `Abdurahman0/molecule-3d` (public) → Vercel project `molecule-3d` (scope abdurahmanrahmanbekov-3375's projects); production = `vercel --prod` or git push if connected.

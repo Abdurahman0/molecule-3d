@@ -1,9 +1,11 @@
-import { useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Billboard, Text } from '@react-three/drei'
 import * as THREE from 'three'
-import { buildOrder, centered, dipole, neighbors, type Molecule } from '../lib/chem'
+import { buildOrder, centered, dipole, lonePairs, neighbors, type Molecule } from '../lib/chem'
 import { cpkColor, elementBySymbol } from '../lib/elements'
+import { modelInfo } from '../lib/view'
+import { AtomSprings } from '../lib/physics'
 import type { Clock } from './Scene'
 
 export const FONT = `${import.meta.env.BASE_URL}fonts/NotoSans-Bold.ttf`
@@ -81,19 +83,45 @@ export function MoleculeBuild({ molecule, clock, showLabels, showDipole }: Props
     return list
   }, [molecule, atoms, nb])
 
+  // hand interaction: one collider per atom + per-atom springs (visual wobble / bond stretch only)
+  const springs = useMemo(() => new AtomSprings(atoms.length, nb.map((l) => l.map((n) => n.idx))), [atoms, nb])
+  useEffect(() => {
+    const lp = lonePairs(molecule)
+    modelInfo.colliders = atoms.map((a, i) => {
+      const e = elementBySymbol(a.el)
+      const nbs = nb[i].length
+      return {
+        pos: new THREE.Vector3(a.x, a.y, a.z), r: atomRadius3D(a.el) * 1.15, i, el: a.el,
+        info: `${e?.name ?? a.el} (${a.el}) · ${nbs} bond${nbs === 1 ? '' : 's'}${lp[i] ? ` · ${lp[i]} lone pair${lp[i] > 1 ? 's' : ''}` : ''}${a.charge ? ` · charge ${a.charge > 0 ? '+' : ''}${a.charge}` : ''}`,
+      }
+    })
+    modelInfo.springs = springs
+    return () => {
+      if (modelInfo.springs === springs) {
+        modelInfo.springs = null
+        modelInfo.colliders = []
+      }
+    }
+  }, [atoms, nb, molecule, springs])
+
   const atomRefs = useRef<(THREE.Group | null)[]>([])
   const bondRefs = useRef<(THREE.Group | null)[]>([])
   const dipoleRef = useRef<THREE.Group>(null)
   const up = useMemo(() => new THREE.Vector3(0, 1, 0), [])
 
-  useFrame(() => {
+  const _A = useMemo(() => new THREE.Vector3(), [])
+  const _B = useMemo(() => new THREE.Vector3(), [])
+  useFrame((_, dt) => {
     const t = clock.t
+    springs.step(Math.min(dt, 0.05))
+    const off = springs.offsets
     atoms.forEach((a, i) => {
       const g = atomRefs.current[i]
       if (!g) return
       const k = clamp01((t - arrival[i]) / tl.flight)
       g.visible = k > 0
-      g.position.copy(from[i]).lerp(new THREE.Vector3(a.x, a.y, a.z), easeOut(k))
+      g.position.copy(from[i]).lerp(_A.set(a.x, a.y, a.z), easeOut(k))
+      if (k >= 1) g.position.add(off[i])
       g.scale.setScalar(0.3 + 0.7 * easeOutBack(k))
     })
     bonds.forEach((bd, i) => {
@@ -102,8 +130,8 @@ export function MoleculeBuild({ molecule, clock, showLabels, showDipole }: Props
       const tb = Math.max(arrival[bd.a], arrival[bd.b]) + tl.flight * 0.85
       const k = easeOut(clamp01((t - tb) / tl.bondGrow))
       g.visible = k > 0
-      const A = new THREE.Vector3(atoms[bd.a].x, atoms[bd.a].y, atoms[bd.a].z).add(bd.offset)
-      const B = new THREE.Vector3(atoms[bd.b].x, atoms[bd.b].y, atoms[bd.b].z).add(bd.offset)
+      const A = _A.set(atoms[bd.a].x, atoms[bd.a].y, atoms[bd.a].z).add(bd.offset).add(off[bd.a])
+      const B = _B.set(atoms[bd.b].x, atoms[bd.b].y, atoms[bd.b].z).add(bd.offset).add(off[bd.b])
       const dir = B.clone().sub(A)
       const len = dir.length()
       g.position.copy(A)

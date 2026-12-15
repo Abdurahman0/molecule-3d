@@ -27,6 +27,7 @@ interface Props {
   onBuildProgress?: (p: number) => void
   onTogglePause: () => void
   onResetView: () => void
+  onRebuild: () => void
   onHandState: (s: HandSceneState) => void
   handStyle: HandStyle
 }
@@ -48,6 +49,7 @@ function Model({ subject, buildKey, paused, autoSpin, showLabels, showDipole, on
   const outer = useRef<THREE.Group>(null)
   const spin = useRef<THREE.Group>(null)
   const lastProgress = useRef(-1)
+  const baseScale = useRef(1)
 
   useEffect(() => {
     clock.t = 0
@@ -75,23 +77,30 @@ function Model({ subject, buildKey, paused, autoSpin, showLabels, showDipole, on
     const d = Math.min(dt, 0.25) // keep real time on slow devices, avoid huge jumps after tab switch
     if (!paused) {
       clock.t += d
-      if (autoSpin && spin.current && clock.t > end * 0.6) spin.current.rotation.y += d * 0.25
+      if (autoSpin && !modelInfo.handsActive && spin.current && clock.t > end * 0.6) spin.current.rotation.y += d * 0.25
     }
     const p = Math.min(1, clock.t / end)
     if (onBuildProgress && Math.abs(p - lastProgress.current) > 0.01) {
       lastProgress.current = p
       onBuildProgress(p)
     }
+    // free flight after a throw / flick / push (inertia, damping, optional float-back)
+    modelInfo.body.step(d, view)
     const g = outer.current
     if (g) {
       const k = 1 - Math.pow(0.0015, d) // frame-rate independent smoothing
       const kk = 1 - Math.pow(0.0005, d) // hands need a snappier follow than buttons
       g.quaternion.slerp(view.quat, kk)
       g.position.lerp(view.pan, kk)
-      const s = fit * view.zoom
-      g.scale.setScalar(g.scale.x + (s - g.scale.x) * k)
+      baseScale.current += (fit * view.zoom - baseScale.current) * k
+      // grab "squash": a quick springy flatten that settles back (haptic-like feedback)
+      modelInfo.squash *= Math.exp(-9 * d)
+      const sq = Math.sin(Math.min(1, modelInfo.squash) * Math.PI * 0.5) * 0.12
+      g.scale.set(baseScale.current * (1 + sq), baseScale.current * (1 - sq), baseScale.current * (1 + sq))
       modelInfo.center.copy(g.position)
-      modelInfo.radius = radius * g.scale.x
+      modelInfo.scale = baseScale.current
+      modelInfo.radius = radius * baseScale.current
+      modelInfo.root = spin.current
     }
     // hand touch / grab highlight
     const u = glowMat.uniforms
@@ -145,7 +154,7 @@ export const Scene = memo(function Scene(props: Props) {
       <pointLight position={[0, 0, 6]} intensity={8} distance={20} color="#a5f3fc" />
       <Sparkles count={lowPower ? 60 : 140} scale={[26, 16, 16]} size={1.6} speed={0.25} opacity={0.35} color="#7dd3fc" />
       <Model {...props} />
-      <VirtualHands onTogglePause={props.onTogglePause} onReset={props.onResetView} onState={props.onHandState} style={props.handStyle} />
+      <VirtualHands onTogglePause={props.onTogglePause} onReset={props.onResetView} onRebuild={props.onRebuild} onState={props.onHandState} style={props.handStyle} />
       <OrbitControls makeDefault enablePan enableDamping dampingFactor={0.08} minDistance={3} maxDistance={40} />
       {/* no composer MSAA: MSAA render targets intermittently blacked out the frame (seen on Mesa + SwiftShader); SMAA instead */}
       {!NO_FX && <EffectComposer multisampling={0}>

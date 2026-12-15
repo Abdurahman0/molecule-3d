@@ -5,6 +5,7 @@ import { HelpOverlay } from './components/HelpOverlay'
 import { normalizeSpoken, resolveLocal, resolvePubChem } from './lib/resolve'
 import { speechSupported, useSpeech } from './lib/speech'
 import { modelInfo, resetView, view } from './lib/view'
+import { setSoundEnabled, soundEnabled, unlockAudio } from './lib/sfx'
 import type { TrackingStatus } from './components/HandTracker'
 import type { HandSceneState, HandStyle } from './components/VirtualHands'
 import { handStore } from './lib/handStore'
@@ -18,7 +19,8 @@ const HandTracker = lazy(() => import('./components/HandTracker').then((m) => ({
 const CHIPS = ['Carbon', 'Na', 'Gold', 'H2O', 'CH4', 'CO2', 'NH3', 'Benzene', 'SF6', 'Ethanol', 'Caffeine']
 
 const ACTION_TEXT: Record<HandSceneState['action'], string> = {
-  none: '', hover: ' · touching', grab: ' · grabbing', zoom: ' · zooming', palm: ' · hold palm…',
+  none: '', hover: ' · touching', grab: ' · holding', wheel: ' · two-hand turn', zoom: ' · zooming', stretch: ' · stretching a bond',
+  spin: ' · spinning', push: ' · pushing', throw: ' · thrown!', palm: ' · hold palm…',
 }
 
 // test hook: lets automated browser tests feed synthetic landmarks into the 3D hands
@@ -47,11 +49,18 @@ export default function App() {
   // stable callbacks so frequent hand-state updates don't re-render the 3D scene
   const togglePause = useCallback(() => setPaused((p) => !p), [])
   const resetAndResume = useCallback(() => { resetView(); setPaused(false) }, [])
+  const rebuild = useCallback(() => { setBuildKey((k) => k + 1); setPaused(false) }, [])
+  const [sound, setSound] = useState(soundEnabled)
+  const [floatBack, setFloatBack] = useState(() => localStorage.getItem('m3d-float') === 'on')
+  useEffect(() => {
+    modelInfo.body.floatBack = floatBack
+    localStorage.setItem('m3d-float', floatBack ? 'on' : 'off')
+  }, [floatBack])
   const chooseStyle = (s: HandStyle) => {
     setHandStyle(s)
     localStorage.setItem('m3d-hand-style', s)
   }
-  const [handState, setHandState] = useState<HandSceneState>({ action: 'none', palm: 0, hands: 0 })
+  const [handState, setHandState] = useState<HandSceneState>({ action: 'none', palm: 0, hands: 0, tooltip: null })
   const [help, setHelp] = useState(() => !localStorage.getItem('m3d-help-seen'))
   const [cardOpen, setCardOpen] = useState(() => !isPhone())
   const [progress, setProgress] = useState(0)
@@ -124,7 +133,7 @@ export default function App() {
       <div className="canvas-wrap">
         <Scene subject={subject} buildKey={buildKey} paused={paused} autoSpin={autoSpin} showLabels={labels} showDipole={dipoleOn}
           onBuildProgress={setProgress} onTogglePause={togglePause}
-          onResetView={resetAndResume} onHandState={setHandState} handStyle={handStyle} />
+          onResetView={resetAndResume} onRebuild={rebuild} onHandState={setHandState} handStyle={handStyle} />
       </div>
 
       <header className="topbar">
@@ -150,9 +159,15 @@ export default function App() {
                   </button>
                 ))}
               </div>
+              <div className="seg" aria-label="Hand physics options">
+                <button className={sound ? 'on' : ''} aria-pressed={sound} title="Sound on grab / release" data-testid="sound-toggle"
+                  onClick={() => { setSoundEnabled(!sound); setSound(!sound) }}>{sound ? '🔊' : '🔇'}</button>
+                <button className={floatBack ? 'on' : ''} aria-pressed={floatBack} title="After release the model floats back to the centre"
+                  data-testid="float-toggle" onClick={() => setFloatBack((v) => !v)}>⤺ Float back</button>
+              </div>
             </div>
           )}
-          <button className={`btn ${camOn ? 'active' : ''}`} onClick={() => setCamOn((v) => !v)} data-testid="cam-toggle"
+          <button className={`btn ${camOn ? 'active' : ''}`} onClick={() => { unlockAudio(); setCamOn((v) => !v) }} data-testid="cam-toggle"
             aria-pressed={camOn}>
             ✋ {camOn ? <>Hand control: ON</> : <><span className="hide-sm">Enable hand control</span><span className="show-sm">Hands</span></>}
           </button>
@@ -224,6 +239,9 @@ export default function App() {
         <Suspense fallback={null}>
           <HandTracker onStatus={setTracking} />
         </Suspense>
+      )}
+      {handState.tooltip && (
+        <div className="atom-tip" style={{ left: handState.tooltip.x, top: handState.tooltip.y }} data-testid="atom-tip">{handState.tooltip.text}</div>
       )}
       {handState.action === 'palm' && <div className="palm-ring" style={{ ['--p' as string]: handState.palm }}>🖐</div>}
       {help && <HelpOverlay onClose={() => { setHelp(false); localStorage.setItem('m3d-help-seen', '1') }} />}

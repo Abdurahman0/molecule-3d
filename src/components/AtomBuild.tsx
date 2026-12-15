@@ -1,7 +1,8 @@
-import { useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { massNumber, type Element } from '../lib/elements'
+import { modelInfo } from '../lib/view'
 import type { Clock } from './Scene'
 
 const NUCLEON_R = 0.16
@@ -81,6 +82,17 @@ export function AtomBuild({ element, clock }: { element: Element; clock: Clock }
     })
     return list
   }, [shells, tl, element])
+
+  // hand interaction: the whole atom is one round collider
+  useEffect(() => {
+    const r = atomRadius(element)
+    modelInfo.colliders = [{ pos: new THREE.Vector3(), r, i: -1, el: element.symbol,
+      info: `${element.name} (${element.symbol}) · Z = ${element.z} · ${element.shells.join('-')} electrons` }]
+    modelInfo.springs = null
+    return () => {
+      modelInfo.colliders = []
+    }
+  }, [element])
 
   const pCount = nucleons.filter((n) => n.kind === 'p').length
   const nCount = nucleons.length - pCount

@@ -19,6 +19,7 @@ const BASE_RIM = new THREE.Color('#8fb8ff')
 function skinMaterial() {
   const rim = { rimColor: { value: BASE_RIM.clone() }, rimStrength: { value: 0.35 } }
   const m = new THREE.MeshPhysicalMaterial({
+    transparent: true, opacity: 1, // sorts into the transparent pass, after the depth clear (always on top)
     color: '#d8a184', roughness: 0.58, metalness: 0,
     sheen: 0.7, sheenRoughness: 0.45, sheenColor: new THREE.Color('#ff9a80'),
     clearcoat: 0.06, clearcoatRoughness: 0.6,
@@ -37,7 +38,7 @@ function skinMaterial() {
   return m
 }
 
-export function RealisticHands({ count, apiRef, onReady }: { count: number; apiRef: { current: RealisticHandsApi | null }; onReady: (ok: boolean) => void }) {
+export function RealisticHands({ count, apiRef, onReady, renderOrder = 0 }: { count: number; apiRef: { current: RealisticHandsApi | null }; onReady: (ok: boolean) => void; renderOrder?: number }) {
   const readyCb = useRef(onReady)
   useEffect(() => {
     readyCb.current = onReady
@@ -48,9 +49,12 @@ export function RealisticHands({ count, apiRef, onReady }: { count: number; apiR
     () =>
       Array.from({ length: count }, () => {
         const mat = skinMaterial()
-        return { mat, left: new HandRig(cloneSkinned(left.scene), mat), right: new HandRig(cloneSkinned(right.scene), mat) }
+        const rigs = { mat, left: new HandRig(cloneSkinned(left.scene), mat), right: new HandRig(cloneSkinned(right.scene), mat) }
+        // drawn after the scene's depth clear → always on top of the molecule (see VirtualHands)
+        for (const r of [rigs.left, rigs.right]) r.root.traverse((o) => (o.renderOrder = renderOrder))
+        return rigs
       }),
-    [count, left, right],
+    [count, left, right, renderOrder],
   )
 
   useEffect(() => {

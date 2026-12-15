@@ -4,15 +4,25 @@ import { ElementCard, MoleculeCard } from './components/InfoCard'
 import { HelpOverlay } from './components/HelpOverlay'
 import { normalizeSpoken, resolveLocal, resolvePubChem } from './lib/resolve'
 import { speechSupported, useSpeech } from './lib/speech'
-import { resetView } from './lib/view'
+import { resetView, view } from './lib/view'
+import type { TrackingStatus } from './components/HandTracker'
+import type { HandSceneState } from './components/VirtualHands'
+import { handStore } from './lib/handStore'
 import { ELEMENTS } from './lib/elements'
 import { pretty } from './lib/chem'
 import './App.css'
 
 // MediaPipe is heavy: load it only when the user turns hand control on
-const HandPanel = lazy(() => import('./components/HandPanel').then((m) => ({ default: m.HandPanel })))
+const HandTracker = lazy(() => import('./components/HandTracker').then((m) => ({ default: m.HandTracker })))
 
 const CHIPS = ['Carbon', 'Na', 'Gold', 'H2O', 'CH4', 'CO2', 'NH3', 'Benzene', 'SF6', 'Ethanol', 'Caffeine']
+
+const ACTION_TEXT: Record<HandSceneState['action'], string> = {
+  none: '', hover: ' · touching', grab: ' · grabbing', zoom: ' · zooming', palm: ' · hold palm…',
+}
+
+// test hook: lets automated browser tests feed synthetic landmarks into the 3D hands
+;(window as unknown as { __m3d?: object }).__m3d = { hands: handStore, view }
 
 const isPhone = () => window.matchMedia('(max-width: 760px)').matches
 
@@ -32,6 +42,8 @@ export default function App() {
   const [labels, setLabels] = useState(true)
   const [dipoleOn, setDipoleOn] = useState(true)
   const [camOn, setCamOn] = useState(false)
+  const [tracking, setTracking] = useState<TrackingStatus>({ state: 'loading', hands: 0 })
+  const [handState, setHandState] = useState<HandSceneState>({ action: 'none', palm: 0, hands: 0 })
   const [help, setHelp] = useState(() => !localStorage.getItem('m3d-help-seen'))
   const [cardOpen, setCardOpen] = useState(() => !isPhone())
   const [progress, setProgress] = useState(0)
@@ -103,7 +115,8 @@ export default function App() {
     <div className="app">
       <div className="canvas-wrap">
         <Scene subject={subject} buildKey={buildKey} paused={paused} autoSpin={autoSpin} showLabels={labels} showDipole={dipoleOn}
-          onBuildProgress={setProgress} />
+          onBuildProgress={setProgress} onTogglePause={() => setPaused((p) => !p)}
+          onResetView={() => { resetView(); setPaused(false) }} onHandState={setHandState} />
       </div>
 
       <header className="topbar">
@@ -115,8 +128,16 @@ export default function App() {
           </div>
         </div>
         <div className="top-actions">
-          <button className={`btn ${camOn ? 'active' : ''}`} onClick={() => setCamOn((v) => !v)} data-testid="cam-toggle">
-            ✋ <span className="hide-sm">Hand control: </span>{camOn ? 'ON' : 'OFF'}
+          {camOn && (
+            <span className={`hand-status ${tracking.state}`} data-testid="hand-status">
+              <i />
+              {tracking.state === 'loading' ? 'Starting hand tracking…' : tracking.state === 'error' ? tracking.error
+                : `Hand tracking: on · ${handState.hands} hand${handState.hands === 1 ? '' : 's'}${ACTION_TEXT[handState.action]}`}
+            </span>
+          )}
+          <button className={`btn ${camOn ? 'active' : ''}`} onClick={() => setCamOn((v) => !v)} data-testid="cam-toggle"
+            aria-pressed={camOn}>
+            ✋ {camOn ? <>Hand control: ON</> : <><span className="hide-sm">Enable hand control</span><span className="show-sm">Hands</span></>}
           </button>
           <button className="icon-btn" onClick={() => setHelp(true)} aria-label="How to use">?</button>
         </div>
@@ -184,9 +205,10 @@ export default function App() {
       {paused && <div className="paused-badge">Paused</div>}
       {camOn && (
         <Suspense fallback={null}>
-          <HandPanel enabled={camOn} onClose={() => setCamOn(false)} onTogglePause={() => setPaused((p) => !p)} onResumeAndReset={() => setPaused(false)} />
+          <HandTracker onStatus={setTracking} />
         </Suspense>
       )}
+      {handState.action === 'palm' && <div className="palm-ring" style={{ ['--p' as string]: handState.palm }}>🖐</div>}
       {help && <HelpOverlay onClose={() => { setHelp(false); localStorage.setItem('m3d-help-seen', '1') }} />}
     </div>
   )

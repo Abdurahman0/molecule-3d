@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { OrbitControls, Sparkles } from '@react-three/drei'
 import { Bloom, EffectComposer, Vignette } from '@react-three/postprocessing'
@@ -7,7 +7,8 @@ import { AtomBuild, atomRadius, atomTimeline } from './AtomBuild'
 import { MoleculeBuild, moleculeRadius, moleculeTimeline } from './MoleculeBuild'
 import type { Element } from '../lib/elements'
 import type { Molecule } from '../lib/chem'
-import { view } from '../lib/view'
+import { modelInfo, view } from '../lib/view'
+import { VirtualHands, type HandSceneState } from './VirtualHands'
 
 /** Shared animation clock (seconds since build start). Mutated every frame. */
 export interface Clock {
@@ -24,6 +25,21 @@ interface Props {
   showLabels: boolean
   showDipole: boolean
   onBuildProgress?: (p: number) => void
+  onTogglePause: () => void
+  onResetView: () => void
+  onHandState: (s: HandSceneState) => void
+}
+
+/** Fresnel rim glow shell used to highlight the model when a virtual hand touches / grabs it. */
+function rimMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: { color: { value: new THREE.Color('#facc15') }, strength: { value: 0 } },
+    vertexShader: `varying vec3 vN; varying vec3 vV;
+      void main() { vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: `uniform vec3 color; uniform float strength; varying vec3 vN; varying vec3 vV;
+      void main() { float f = pow(1.0 - abs(dot(vN, vV)), 3.2); gl_FragColor = vec4(color * 1.3, f * strength * 0.85); }`,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false,
+  })
 }
 
 function Model({ subject, buildKey, paused, autoSpin, showLabels, showDipole, onBuildProgress }: Props) {
@@ -40,13 +56,19 @@ function Model({ subject, buildKey, paused, autoSpin, showLabels, showDipole, on
 
   // portrait screens are width-limited: shrink the target size with the aspect ratio
   const aspect = useThree((s) => s.size.width / s.size.height)
-  const { fit, end } = useMemo(() => {
+  const { fit, end, radius } = useMemo(() => {
     const room = Math.min(1, aspect * 1.15)
-    if (!subject) return { fit: 1, end: 1 }
-    if (subject.kind === 'element')
-      return { fit: Math.min(1.5, (3.0 * room) / atomRadius(subject.element)), end: atomTimeline(subject.element).end }
-    return { fit: Math.min(2.0, (2.6 * room) / moleculeRadius(subject.molecule)), end: moleculeTimeline(subject.molecule).end }
+    if (!subject) return { fit: 1, end: 1, radius: 1 }
+    if (subject.kind === 'element') {
+      const r = atomRadius(subject.element)
+      return { fit: Math.min(1.5, (3.0 * room) / r), end: atomTimeline(subject.element).end, radius: r }
+    }
+    const r = moleculeRadius(subject.molecule)
+    return { fit: Math.min(2.0, (2.6 * room) / r), end: moleculeTimeline(subject.molecule).end, radius: r }
   }, [subject, aspect])
+  const glow = useRef<THREE.Mesh>(null)
+  const [glowMat] = useState(() => rimMaterial())
+  useEffect(() => () => glowMat.dispose(), [glowMat])
 
   useFrame((_, dt) => {
     const d = Math.min(dt, 0.25) // keep real time on slow devices, avoid huge jumps after tab switch
@@ -62,17 +84,27 @@ function Model({ subject, buildKey, paused, autoSpin, showLabels, showDipole, on
     const g = outer.current
     if (g) {
       const k = 1 - Math.pow(0.0015, d) // frame-rate independent smoothing
-      g.rotation.x += (view.rotX - g.rotation.x) * k
-      g.rotation.y += (view.rotY - g.rotation.y) * k
-      g.position.x += (view.panX - g.position.x) * k
-      g.position.y += (view.panY - g.position.y) * k
+      const kk = 1 - Math.pow(0.0005, d) // hands need a snappier follow than buttons
+      g.quaternion.slerp(view.quat, kk)
+      g.position.lerp(view.pan, kk)
       const s = fit * view.zoom
       g.scale.setScalar(g.scale.x + (s - g.scale.x) * k)
+      modelInfo.center.copy(g.position)
+      modelInfo.radius = radius * g.scale.x
     }
+    // hand touch / grab highlight
+    const u = glowMat.uniforms
+    const want = modelInfo.highlight === 2 ? 1 : modelInfo.highlight === 1 ? 0.55 : 0
+    u.strength.value += (want - u.strength.value) * (1 - Math.pow(0.001, d))
+    u.color.value.set(modelInfo.highlight === 2 ? '#f472b6' : '#facc15')
+    if (glow.current) glow.current.visible = u.strength.value > 0.01
   })
 
   return (
     <group ref={outer} scale={fit}>
+      <mesh ref={glow} material={glowMat} visible={false} scale={radius * 1.12}>
+        <sphereGeometry args={[1, 48, 48]} />
+      </mesh>
       <group ref={spin}>
         {subject?.kind === 'element' && <AtomBuild key={`${subject.element.z}-${buildKey}`} element={subject.element} clock={clock} />}
         {subject?.kind === 'molecule' && (
@@ -104,6 +136,7 @@ export function Scene(props: Props) {
       <pointLight position={[0, 0, 6]} intensity={8} distance={20} color="#a5f3fc" />
       <Sparkles count={lowPower ? 60 : 140} scale={[26, 16, 16]} size={1.6} speed={0.25} opacity={0.35} color="#7dd3fc" />
       <Model {...props} />
+      <VirtualHands onTogglePause={props.onTogglePause} onReset={props.onResetView} onState={props.onHandState} />
       <OrbitControls makeDefault enablePan enableDamping dampingFactor={0.08} minDistance={3} maxDistance={40} />
       <EffectComposer multisampling={lowPower ? 0 : 4}>
         <Bloom intensity={0.9} luminanceThreshold={0.55} luminanceSmoothing={0.25} mipmapBlur />

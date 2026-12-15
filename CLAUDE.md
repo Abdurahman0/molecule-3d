@@ -13,8 +13,10 @@ Vite 8 + React 19 + TypeScript 7, three.js via @react-three/fiber + drei + postp
 ## Structure
 - `src/lib/chem.ts` — formula parsing, Hill formula, lone pairs, VSEPR per centre, angles, dipole (bond-EN vector sum), principal-axes centring, SDF parser
 - `src/lib/resolve.ts` — query → element / curated molecule / PubChem (name, then formula); spoken-formula normalisation
-- `src/lib/hands.ts` — MediaPipe loop + gesture classifier (pinch/fist/palm) → callbacks; `src/lib/view.ts` — gesture-driven model transform
-- `src/components/` — `Scene` (canvas, lights, bloom, shared clock), `AtomBuild`, `MoleculeBuild`, `InfoCard`, `Lewis` (SVG), `HandPanel` (lazy-loaded), `HelpOverlay`
+- `src/lib/hands.ts` — hidden-webcam MediaPipe loop → one-euro-smoothed landmarks in `src/lib/handStore.ts` (also gesture classifier, bones). No camera video is ever shown.
+- `src/components/VirtualHands.tsx` — neon 3D hands from landmarks (mirrored) + interaction: pinch/fist on model = grab (move+rotate with hand), two-hand pinch = zoom, open palm = release / hold 1 s pause / 2.5 s reset; writes `view` (`src/lib/view.ts`), highlight via `modelInfo`
+- Test hook: `window.__m3d = { hands: handStore, view }`; set `hands.frozen = true` and assign `hands.hands` to inject synthetic landmarks
+- `src/components/` — `Scene` (canvas, lights, bloom, shared clock), `AtomBuild`, `MoleculeBuild`, `InfoCard`, `Lewis` (SVG), `HandTracker` (lazy, renders nothing), `VirtualHands`, `HelpOverlay`
 - `public/models/hand_landmarker.task` — self-hosted model; `public/fonts/` — Noto Sans for 3D labels (no CDN at runtime except PubChem)
 
 ## Conventions

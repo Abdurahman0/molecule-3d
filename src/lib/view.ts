@@ -1,20 +1,15 @@
-/** Target transform of the model, driven by hand gestures (mouse/touch use OrbitControls on the camera). */
-export const view = { rotX: 0, rotY: 0, zoom: 1, panX: 0, panY: 0 }
+import * as THREE from 'three'
+
+/** Target transform of the model, driven by the virtual hands (mouse/touch use OrbitControls on the camera). */
+export const view = { quat: new THREE.Quaternion(), pan: new THREE.Vector3(), zoom: 1 }
+
+/** Live world-space bounds of the model + interaction highlight (0 none, 1 hand touching, 2 grabbed). */
+export const modelInfo = { center: new THREE.Vector3(), radius: 1, highlight: 0 }
 
 export function resetView() {
-  Object.assign(view, { rotX: 0, rotY: 0, zoom: 1, panX: 0, panY: 0 })
+  view.quat.identity()
+  view.pan.set(0, 0, 0)
+  view.zoom = 1
 }
 
-export function rotateBy(dx: number, dy: number) {
-  view.rotY += dx * 6
-  view.rotX = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, view.rotX + dy * 6))
-}
-
-export function zoomBy(f: number) {
-  view.zoom = Math.max(0.35, Math.min(3, view.zoom * f))
-}
-
-export function panBy(dx: number, dy: number) {
-  view.panX = Math.max(-6, Math.min(6, view.panX + dx * 14))
-  view.panY = Math.max(-4, Math.min(4, view.panY - dy * 14))
-}
+export const clampZoom = (z: number) => Math.max(0.3, Math.min(3.5, z))

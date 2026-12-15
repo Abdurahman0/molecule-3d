@@ -1,6 +1,5 @@
-import { describe, expect, it, vi } from 'vitest'
-vi.mock('@mediapipe/tasks-vision', () => ({ DrawingUtils: class {}, FilesetResolver: {}, HandLandmarker: {} }))
-import { classify } from '../hands'
+import { describe, expect, it } from 'vitest'
+import { classify } from "../handStore"
 
 type P = { x: number; y: number; z: number; visibility: number }
 const p = (x: number, y: number): P => ({ x, y, z: 0, visibility: 1 })

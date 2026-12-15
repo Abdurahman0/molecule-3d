@@ -1,57 +1,46 @@
-import { DrawingUtils, FilesetResolver, HandLandmarker, type NormalizedLandmark } from '@mediapipe/tasks-vision'
-
-export type Gesture = 'none' | 'pinch' | 'fist' | 'palm' | 'other'
-export type Action = 'idle' | 'rotate' | 'zoom' | 'move' | 'palm'
-
-export interface HandCallbacks {
-  /** dx, dy in screen-space fractions (already mirrored so it feels like a mirror) */
-  onRotate: (dx: number, dy: number) => void
-  onZoom: (factor: number) => void
-  onMove: (dx: number, dy: number) => void
-  /** fires once per palm hold at each threshold */
-  onPalmHold: (stage: 'pause' | 'reset') => void
-  onStatus: (s: { action: Action; hands: number; palmProgress: number }) => void
-}
+import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision'
+import { classify, handStore, OneEuro, pinchRatio, type P3, type TrackedHand } from './handStore'
 
 const BASE = import.meta.env.BASE_URL
-const dist = (a: NormalizedLandmark, b: NormalizedLandmark) => Math.hypot(a.x - b.x, a.y - b.y)
 
-export function classify(lm: NormalizedLandmark[]): Gesture {
-  const wrist = lm[0]
-  const size = dist(wrist, lm[9]) || 1e-3
-  const ratio = (tip: number, mcp: number) => dist(lm[tip], wrist) / (dist(lm[mcp], wrist) || 1e-3)
-  const fingers = [ratio(8, 5), ratio(12, 9), ratio(16, 13), ratio(20, 17)]
-  const pinch = dist(lm[4], lm[8]) / size
-  if (fingers.every((r) => r < 1.3)) return 'fist'
-  if (pinch < 0.35) return 'pinch'
-  if (fingers.every((r) => r > 1.55) && pinch > 0.5) return 'palm'
-  return 'other'
+function softwareGL() {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2')
+    const ext = gl?.getExtension('WEBGL_debug_renderer_info')
+    const r = ext ? String(gl!.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : ''
+    gl?.getExtension('WEBGL_lose_context')?.loseContext()
+    return /swiftshader|llvmpipe|software/i.test(r)
+  } catch {
+    return false
+  }
 }
 
-const PALM_PAUSE_MS = 900
-const PALM_RESET_MS = 2400
-
+/**
+ * Runs MediaPipe HandLandmarker on the webcam and publishes smoothed landmarks to `handStore`.
+ * The video element is never shown: it lives off-screen (1px, transparent) only to feed the tracker.
+ */
 export class HandController {
   private landmarker: HandLandmarker | null = null
   private stream: MediaStream | null = null
+  private video: HTMLVideoElement
   private raf = 0
   private lastVideoTime = -1
-  private stable: Gesture[] = []
-  private prevAction: Action = 'idle'
-  private prevPoint: { x: number; y: number } | null = null
-  private prevSpread = 0
-  private palmStart = 0
-  private palmFired = { pause: false, reset: false }
-  private draw: DrawingUtils | null = null
+  private lastT = 0
   private stopped = false
-  private video: HTMLVideoElement
-  private canvas: HTMLCanvasElement
-  private cb: HandCallbacks
+  private filters = new Map<string, OneEuro[]>()
+  private onCount: (n: number) => void
+  private lastCount = -1
+  private prevWrist = new Map<string, { x: number; y: number }>()
+  private nextId = 0
 
-  constructor(video: HTMLVideoElement, canvas: HTMLCanvasElement, cb: HandCallbacks) {
-    this.video = video
-    this.canvas = canvas
-    this.cb = cb
+  constructor(onCount: (n: number) => void) {
+    this.onCount = onCount
+    const v = document.createElement('video')
+    v.muted = true
+    v.playsInline = true
+    v.setAttribute('aria-hidden', 'true')
+    Object.assign(v.style, { position: 'fixed', left: '0', top: '0', width: '1px', height: '1px', opacity: '0', pointerEvents: 'none' })
+    this.video = v
   }
 
   async start() {
@@ -60,6 +49,7 @@ export class HandController {
       audio: false,
     })
     if (this.stopped) return this.release()
+    document.body.appendChild(this.video)
     this.video.srcObject = this.stream
     await this.video.play()
     const files = await FilesetResolver.forVisionTasks(`${BASE}mediapipe/wasm`)
@@ -72,13 +62,13 @@ export class HandController {
       minTrackingConfidence: 0.5,
     })
     try {
+      // software WebGL (SwiftShader/llvmpipe) can't share the GPU with the 3D scene: use the CPU delegate there
+      if (softwareGL()) throw new Error('software GL')
       this.landmarker = await HandLandmarker.createFromOptions(files, opts('GPU'))
     } catch {
       this.landmarker = await HandLandmarker.createFromOptions(files, opts('CPU'))
     }
     if (this.stopped) return this.release()
-    const ctx = this.canvas.getContext('2d')!
-    this.draw = new DrawingUtils(ctx)
     this.loop()
   }
 
@@ -92,8 +82,10 @@ export class HandController {
     this.stream?.getTracks().forEach((t) => t.stop())
     this.stream = null
     this.video.srcObject = null
+    this.video.remove()
     this.landmarker?.close()
     this.landmarker = null
+    handStore.hands = []
   }
 
   private loop = () => {
@@ -101,80 +93,46 @@ export class HandController {
     const v = this.video
     if (!this.landmarker || v.readyState < 2 || v.currentTime === this.lastVideoTime) return
     this.lastVideoTime = v.currentTime
-    const res = this.landmarker.detectForVideo(v, performance.now())
-    const ctx = this.canvas.getContext('2d')!
-    if (this.canvas.width !== v.videoWidth) {
-      this.canvas.width = v.videoWidth
-      this.canvas.height = v.videoHeight
-    }
-    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height)
-    const hands = res.landmarks ?? []
-    const gestures = hands.map(classify)
-    hands.forEach((lm, i) => {
-      const color = gestures[i] === 'pinch' ? '#22d3ee' : gestures[i] === 'fist' ? '#f472b6' : gestures[i] === 'palm' ? '#facc15' : '#a3e635'
-      this.draw!.drawConnectors(lm, HandLandmarker.HAND_CONNECTIONS, { color, lineWidth: 3 })
-      this.draw!.drawLandmarks(lm, { color: '#ffffff', fillColor: color, lineWidth: 1, radius: 3 })
+    const now = performance.now()
+    const dt = this.lastT ? Math.min(0.2, (now - this.lastT) / 1000) : 1 / 30
+    this.lastT = now
+    const res = this.landmarker.detectForVideo(v, now)
+    if (v.videoWidth) handStore.videoAspect = v.videoWidth / v.videoHeight
+
+    const raw = res.landmarks ?? []
+    // stable ids: match each detection to the nearest wrist of the previous frame (labels can flicker)
+    const seen = new Set<string>()
+    const ids = raw.map((lmRaw) => {
+      let best: string | null = null, bestD = 0.25
+      for (const [id, w] of this.prevWrist) {
+        if (seen.has(id)) continue
+        const d = Math.hypot(w.x - lmRaw[0].x, w.y - lmRaw[0].y)
+        if (d < bestD) { bestD = d; best = id }
+      }
+      const id = best ?? `hand${this.nextId++}`
+      seen.add(id)
+      return id
     })
-    this.handle(hands, gestures)
-  }
-
-  private handle(hands: NormalizedLandmark[][], gestures: Gesture[]) {
-    // debounce: the combined gesture signature must hold for 3 frames
-    const sig = gestures.slice().sort().join('+') as Gesture
-    this.stable.push(sig)
-    if (this.stable.length > 3) this.stable.shift()
-    const steady = this.stable.every((s) => s === sig)
-
-    let action: Action = this.prevAction
-    if (steady) {
-      if (hands.length === 2 && gestures.every((g) => g === 'pinch')) action = 'zoom'
-      else if (gestures.includes('fist')) action = 'move'
-      else if (gestures.includes('pinch')) action = 'rotate'
-      else if (gestures.includes('palm')) action = 'palm'
-      else action = 'idle'
-    }
-    if (hands.length === 0) action = 'idle'
-    if (action !== this.prevAction) {
-      this.prevPoint = null
-      this.prevSpread = 0
-      this.palmStart = 0
-      this.palmFired = { pause: false, reset: false }
-    }
-    this.prevAction = action
-
-    const pinchPoint = (lm: NormalizedLandmark[]) => ({ x: (lm[4].x + lm[8].x) / 2, y: (lm[4].y + lm[8].y) / 2 })
-    let palmProgress = 0
-    if (action === 'zoom' && hands.length === 2) {
-      const a = pinchPoint(hands[0]), b = pinchPoint(hands[1])
-      const spread = Math.hypot(a.x - b.x, a.y - b.y)
-      if (this.prevSpread > 0.02) this.cb.onZoom(spread / this.prevSpread)
-      this.prevSpread = spread
-    } else if (action === 'rotate' || action === 'move') {
-      const i = gestures.indexOf(action === 'rotate' ? 'pinch' : 'fist')
-      if (i >= 0) {
-        const p = action === 'rotate' ? pinchPoint(hands[i]) : hands[i][9]
-        if (this.prevPoint) {
-          // camera preview is mirrored, so flip x to make motion feel natural
-          const dx = -(p.x - this.prevPoint.x), dy = p.y - this.prevPoint.y
-          if (action === 'rotate') this.cb.onRotate(dx, dy)
-          else this.cb.onMove(dx, dy)
-        }
-        this.prevPoint = { x: p.x, y: p.y }
+    this.prevWrist = new Map(raw.map((lmRaw, i) => [ids[i], { x: lmRaw[0].x, y: lmRaw[0].y }]))
+    const hands: TrackedHand[] = raw.map((lmRaw, i) => {
+      const id = ids[i]
+      let f = this.filters.get(id)
+      if (!f) {
+        f = Array.from({ length: 63 }, () => new OneEuro())
+        this.filters.set(id, f)
       }
-    } else if (action === 'palm') {
-      const now = performance.now()
-      if (!this.palmStart) this.palmStart = now
-      const held = now - this.palmStart
-      if (held > PALM_PAUSE_MS && !this.palmFired.pause) {
-        this.palmFired.pause = true
-        this.cb.onPalmHold('pause')
-      }
-      if (held > PALM_RESET_MS && !this.palmFired.reset) {
-        this.palmFired.reset = true
-        this.cb.onPalmHold('reset')
-      }
-      palmProgress = Math.min(1, held / PALM_RESET_MS)
+      const lm: P3[] = lmRaw.map((p, j) => ({
+        x: f![j * 3].filter(p.x, dt),
+        y: f![j * 3 + 1].filter(p.y, dt),
+        z: f![j * 3 + 2].filter(p.z, dt),
+      }))
+      return { id, lm, pinch: pinchRatio(lm), gesture: classify(lm) }
+    })
+    for (const k of [...this.filters.keys()]) if (!seen.has(k)) this.filters.delete(k) // reset filter when a hand leaves
+    if (!handStore.frozen) handStore.hands = hands
+    if (hands.length !== this.lastCount) {
+      this.lastCount = hands.length
+      this.onCount(hands.length)
     }
-    this.cb.onStatus({ action, hands: hands.length, palmProgress })
   }
 }

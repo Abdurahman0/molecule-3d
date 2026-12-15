@@ -10,13 +10,14 @@ export function HelpOverlay({ onClose }: { onClose: () => void }) {
           <li><b>Mouse / touch</b>: drag = rotate, scroll / pinch = zoom, right-drag / two-finger drag = pan.</li>
         </ol>
         <h3>✋ Hand control (webcam)</h3>
+        <p className="small">Press <b>Enable hand control</b>. Your hands appear <b>inside the 3D scene</b> as glowing virtual hands (mirror-style) — no camera video is shown.</p>
         <ul className="gestures">
-          <li><span>🤏</span> Pinch &amp; drag (one hand) — rotate</li>
+          <li><span>🤏</span> Pinch while touching the model — grab it; move / turn your hand to move &amp; rotate it</li>
           <li><span>🤏🤏</span> Pinch with both hands, spread / close — zoom</li>
-          <li><span>✊</span> Fist &amp; move — grab and move the model</li>
-          <li><span>🖐</span> Open palm, hold 1 s — pause / resume · hold 2.5 s — reset view</li>
+          <li><span>✊</span> Close your fist on the model — grab it too</li>
+          <li><span>🖐</span> Open hand — release · hold palm 1 s = pause / resume · 2.5 s = reset view</li>
         </ul>
-        <p className="muted small">The camera only starts when you press “Hand control” and runs entirely in your browser — no video leaves your device.</p>
+        <p className="muted small">The model glows yellow when a hand touches it and pink while it's grabbed. The camera starts only when you enable it, and runs entirely in your browser — no video leaves your device.</p>
         <button className="btn primary" onClick={onClose}>Let’s build!</button>
       </div>
     </div>

@@ -15,6 +15,11 @@ export interface TrackedHand {
   /** thumb-tip ↔ index-tip distance divided by palm size (small = pinching) */
   pinch: number
   gesture: Gesture
+  /**
+   * Which hand model to draw. MediaPipe labels assume a mirrored (selfie) image; we feed the raw frame and
+   * then mirror the drawing, so its label matches the chirality of the hand as it appears on screen.
+   */
+  side: 'left' | 'right'
 }
 
 /** `frozen`: test hook — when true the tracker stops overwriting `hands` (automated tests inject synthetic landmarks). */

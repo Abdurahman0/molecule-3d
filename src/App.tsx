@@ -4,9 +4,9 @@ import { ElementCard, MoleculeCard } from './components/InfoCard'
 import { HelpOverlay } from './components/HelpOverlay'
 import { normalizeSpoken, resolveLocal, resolvePubChem } from './lib/resolve'
 import { speechSupported, useSpeech } from './lib/speech'
-import { resetView, view } from './lib/view'
+import { modelInfo, resetView, view } from './lib/view'
 import type { TrackingStatus } from './components/HandTracker'
-import type { HandSceneState } from './components/VirtualHands'
+import type { HandSceneState, HandStyle } from './components/VirtualHands'
 import { handStore } from './lib/handStore'
 import { ELEMENTS } from './lib/elements'
 import { pretty } from './lib/chem'
@@ -22,7 +22,7 @@ const ACTION_TEXT: Record<HandSceneState['action'], string> = {
 }
 
 // test hook: lets automated browser tests feed synthetic landmarks into the 3D hands
-;(window as unknown as { __m3d?: object }).__m3d = { hands: handStore, view }
+;(window as unknown as { __m3d?: object }).__m3d = { hands: handStore, view, modelInfo }
 
 const isPhone = () => window.matchMedia('(max-width: 760px)').matches
 
@@ -43,6 +43,14 @@ export default function App() {
   const [dipoleOn, setDipoleOn] = useState(true)
   const [camOn, setCamOn] = useState(false)
   const [tracking, setTracking] = useState<TrackingStatus>({ state: 'loading', hands: 0 })
+  const [handStyle, setHandStyle] = useState<HandStyle>(() => (localStorage.getItem('m3d-hand-style') === 'hologram' ? 'hologram' : 'realistic'))
+  // stable callbacks so frequent hand-state updates don't re-render the 3D scene
+  const togglePause = useCallback(() => setPaused((p) => !p), [])
+  const resetAndResume = useCallback(() => { resetView(); setPaused(false) }, [])
+  const chooseStyle = (s: HandStyle) => {
+    setHandStyle(s)
+    localStorage.setItem('m3d-hand-style', s)
+  }
   const [handState, setHandState] = useState<HandSceneState>({ action: 'none', palm: 0, hands: 0 })
   const [help, setHelp] = useState(() => !localStorage.getItem('m3d-help-seen'))
   const [cardOpen, setCardOpen] = useState(() => !isPhone())
@@ -115,8 +123,8 @@ export default function App() {
     <div className="app">
       <div className="canvas-wrap">
         <Scene subject={subject} buildKey={buildKey} paused={paused} autoSpin={autoSpin} showLabels={labels} showDipole={dipoleOn}
-          onBuildProgress={setProgress} onTogglePause={() => setPaused((p) => !p)}
-          onResetView={() => { resetView(); setPaused(false) }} onHandState={setHandState} />
+          onBuildProgress={setProgress} onTogglePause={togglePause}
+          onResetView={resetAndResume} onHandState={setHandState} handStyle={handStyle} />
       </div>
 
       <header className="topbar">
@@ -129,11 +137,20 @@ export default function App() {
         </div>
         <div className="top-actions">
           {camOn && (
-            <span className={`hand-status ${tracking.state}`} data-testid="hand-status">
-              <i />
-              {tracking.state === 'loading' ? 'Starting hand tracking…' : tracking.state === 'error' ? tracking.error
-                : `Hand tracking: on · ${handState.hands} hand${handState.hands === 1 ? '' : 's'}${ACTION_TEXT[handState.action]}`}
-            </span>
+            <div className="hand-box">
+              <span className={`hand-status ${tracking.state}`} data-testid="hand-status">
+                <i />
+                {tracking.state === 'loading' ? 'Starting hand tracking…' : tracking.state === 'error' ? tracking.error
+                  : `Hand tracking: on · ${handState.hands} hand${handState.hands === 1 ? '' : 's'}${ACTION_TEXT[handState.action]}`}
+              </span>
+              <div className="seg" role="radiogroup" aria-label="Hand style" data-testid="hand-style">
+                {(['realistic', 'hologram'] as const).map((s) => (
+                  <button key={s} role="radio" aria-checked={handStyle === s} className={handStyle === s ? 'on' : ''} onClick={() => chooseStyle(s)}>
+                    {s === 'realistic' ? '✋ Realistic' : '✨ Hologram'}
+                  </button>
+                ))}
+              </div>
+            </div>
           )}
           <button className={`btn ${camOn ? 'active' : ''}`} onClick={() => setCamOn((v) => !v)} data-testid="cam-toggle"
             aria-pressed={camOn}>

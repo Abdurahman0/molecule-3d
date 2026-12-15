@@ -32,6 +32,8 @@ export class HandController {
   private lastCount = -1
   private prevWrist = new Map<string, { x: number; y: number }>()
   private nextId = 0
+  /** sticky left/right per hand id: switches only after 8 consecutive disagreeing frames */
+  private sides = new Map<string, { side: 'left' | 'right'; against: number }>()
 
   constructor(onCount: (n: number) => void) {
     this.onCount = onCount
@@ -126,9 +128,15 @@ export class HandController {
         y: f![j * 3 + 1].filter(p.y, dt),
         z: f![j * 3 + 2].filter(p.z, dt),
       }))
-      return { id, lm, pinch: pinchRatio(lm), gesture: classify(lm) }
+      const label = res.handedness?.[i]?.[0]?.categoryName === 'Left' ? 'left' : 'right'
+      let sd = this.sides.get(id)
+      if (!sd) this.sides.set(id, (sd = { side: label, against: 0 }))
+      else if (label !== sd.side) {
+        if (++sd.against >= 8) Object.assign(sd, { side: label, against: 0 })
+      } else sd.against = 0
+      return { id, lm, pinch: pinchRatio(lm), gesture: classify(lm), side: sd.side }
     })
-    for (const k of [...this.filters.keys()]) if (!seen.has(k)) this.filters.delete(k) // reset filter when a hand leaves
+    for (const k of [...this.filters.keys()]) if (!seen.has(k)) { this.filters.delete(k); this.sides.delete(k) } // reset when a hand leaves
     if (!handStore.frozen) handStore.hands = hands
     if (hands.length !== this.lastCount) {
       this.lastCount = hands.length

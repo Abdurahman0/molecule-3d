@@ -14,10 +14,14 @@ Vite 8 + React 19 + TypeScript 7, three.js via @react-three/fiber + drei + postp
 - `src/lib/chem.ts` — formula parsing, Hill formula, lone pairs, VSEPR per centre, angles, dipole (bond-EN vector sum), principal-axes centring, SDF parser
 - `src/lib/resolve.ts` — query → element / curated molecule / PubChem (name, then formula); spoken-formula normalisation
 - `src/lib/hands.ts` — hidden-webcam MediaPipe loop → one-euro-smoothed landmarks in `src/lib/handStore.ts` (also gesture classifier, bones). No camera video is ever shown.
-- `src/components/VirtualHands.tsx` — neon 3D hands from landmarks (mirrored) + interaction: pinch/fist on model = grab (move+rotate with hand), two-hand pinch = zoom, open palm = release / hold 1 s pause / 2.5 s reset; writes `view` (`src/lib/view.ts`), highlight via `modelInfo`
-- Test hook: `window.__m3d = { hands: handStore, view }`; set `hands.frozen = true` and assign `hands.hands` to inject synthetic landmarks
+- `src/components/VirtualHands.tsx` — 3D hands from landmarks (mirrored), style `realistic` (default, `RealisticHands.tsx`: skinned WebXR generic-hand GLB, MIT, posed by `src/lib/handRig.ts`; left/right model from MediaPipe handedness, sticky per hand) or `hologram` (neon joints/bones); choice in localStorage `m3d-hand-style`. Interaction: pinch/fist on model = grab (move+rotate with hand), two-hand pinch = zoom, open palm = release / hold 1 s pause / 2.5 s reset; writes `view` (`src/lib/view.ts`), highlight via `modelInfo`
+- Test hook: `window.__m3d = { hands, view, modelInfo, scene, camera, gl, THREE, rigs }`; set `hands.frozen = true` and assign `hands.hands` to inject synthetic landmarks
 - `src/components/` — `Scene` (canvas, lights, bloom, shared clock), `AtomBuild`, `MoleculeBuild`, `InfoCard`, `Lewis` (SVG), `HandTracker` (lazy, renders nothing), `VirtualHands`, `HelpOverlay`
 - `public/models/hand_landmarker.task` — self-hosted model; `public/fonts/` — Noto Sans for 3D labels (no CDN at runtime except PubChem)
+
+## Gotchas
+- Don't enable MSAA on the EffectComposer (`multisampling`): it intermittently rendered an all-black frame during hand grabs (Mesa + SwiftShader). SMAA is used instead. `?nofx` disables post-processing.
+- handRig: fingers use the knuckle line as the frame reference (a curled finger is parallel to the palm normal → NaN otherwise); `src/lib/__tests__/handRig.test.ts` covers poses.
 
 ## Conventions
 - All chemistry values come from data files or PubChem; geometry facts (shape, angles, polarity) are computed from coordinates, not hard-coded. Only exception: VSEPR-generated molecules in `fetch-molecules.mjs` (GEN list) for species PubChem has no 3D conformer for.

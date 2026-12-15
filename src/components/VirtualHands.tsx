@@ -1,8 +1,11 @@
-import { useMemo, useRef, useState } from 'react'
+import { Component, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { HAND_BONES, handStore } from '../lib/handStore'
 import { clampZoom, modelInfo, view } from '../lib/view'
+import { RealisticHands, type RealisticHandsApi } from './RealisticHands'
+
+export type HandStyle = 'realistic' | 'hologram'
 
 export type HandAction = 'none' | 'hover' | 'grab' | 'zoom' | 'palm'
 export interface HandSceneState {
@@ -17,6 +20,7 @@ interface Props {
   onTogglePause: () => void
   onReset: () => void
   onState: (s: HandSceneState) => void
+  style: HandStyle
 }
 
 const MAX_HANDS = 2
@@ -49,6 +53,8 @@ interface Slot {
   src: 'pinch' | 'palm'
   palmFired: { pause: boolean; reset: boolean }
   color: THREE.Color
+  side: 'left' | 'right'
+  glow: number
 }
 
 const newSlot = (): Slot => ({
@@ -66,6 +72,8 @@ const newSlot = (): Slot => ({
   src: 'palm',
   palmFired: { pause: false, reset: false },
   color: COLORS.idle.clone(),
+  side: 'right',
+  glow: 0,
 })
 
 /** Orientation of the hand from wrist / index MCP / pinky MCP / middle MCP joints. */
@@ -77,7 +85,32 @@ function handQuat(j: THREE.Vector3[], out: THREE.Quaternion) {
   return out.setFromRotationMatrix(new THREE.Matrix4().makeBasis(across, up, normal))
 }
 
-export function VirtualHands({ onTogglePause, onReset, onState }: Props) {
+/** Keeps the scene alive if the hand model fails to load (offline, 404, bad file). */
+class ModelErrorBoundary extends Component<{ onError: () => void; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+  componentDidCatch(e: unknown) {
+    console.warn('Realistic hand model failed, using hologram hands', e)
+    this.props.onError()
+  }
+  render() {
+    return this.state.failed ? null : this.props.children
+  }
+}
+
+export function VirtualHands({ onTogglePause, onReset, onState, style }: Props) {
+  const realApi = useRef<RealisticHandsApi | null>(null)
+  // realistic hands are loaded lazily (first time a hand shows up) and fall back to the hologram look
+  // while loading or if the model fails to load
+  const [wantReal, setWantReal] = useState(false)
+  const [realFailed, setRealFailed] = useState(false)
+  const realReady = useRef(false)
+  const styleRef = useRef(style)
+  useEffect(() => {
+    styleRef.current = style
+  }, [style])
   const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera
   const controls = useThree((s) => s.controls) as unknown as { target: THREE.Vector3 } | null
   const [slots] = useState(() => Array.from({ length: MAX_HANDS }, newSlot))
@@ -154,6 +187,7 @@ export function VirtualHands({ onTogglePause, onReset, onState }: Props) {
       const g = groupRefs.current[si]
       if (!h || !g) {
         if (g && !s.id) g.visible = false
+        if (!s.id) realApi.current?.update(si, null, s.side, 0, s.color)
         if (s.grabbing) active.push({ slot: s, point: s.prevPoint.clone(), quat: s.prevQuat.clone() }) // hold still during dropout
         return
       }
@@ -161,7 +195,10 @@ export function VirtualHands({ onTogglePause, onReset, onState }: Props) {
       const k = s.shown ? 1 - Math.exp(-dt * 22) : 1
       h.lm.forEach((p, j) => s.joints[j].lerp(toWorld(p, tmp.a), k))
       s.shown = true
-      g.visible = true
+      s.side = h.side ?? 'right'
+      if (!wantReal && styleRef.current === 'realistic') setWantReal(true)
+      const holo = styleRef.current === 'hologram' || realFailed || !realReady.current
+      g.visible = holo
 
       // gesture state with hysteresis
       if (!s.pinching && h.pinch < PINCH_ON) s.pinching = true
@@ -204,7 +241,10 @@ export function VirtualHands({ onTogglePause, onReset, onState }: Props) {
       // visuals: colour by state
       const want = s.grabbing ? COLORS.grab : touching ? COLORS.touch : COLORS.idle
       s.color.lerp(want, 1 - Math.exp(-dt * 12))
-      const jm = jointRefs.current[si], bm = boneRefs.current[si]
+      // realistic hand: glow only as touch / grab feedback
+      s.glow += ((s.grabbing ? 1 : touching ? 0.6 : 0) - s.glow) * (1 - Math.exp(-dt * 12))
+      realApi.current?.update(si, holo ? null : s.joints, s.side, s.glow, s.grabbing ? COLORS.grab : COLORS.touch)
+      const jm = holo ? jointRefs.current[si] : null, bm = holo ? boneRefs.current[si] : null
       if (jm) {
         s.joints.forEach((p, j) => {
           tmp.o.position.copy(p)
@@ -231,7 +271,7 @@ export function VirtualHands({ onTogglePause, onReset, onState }: Props) {
       }
       const ring = ringRefs.current[si]
       if (ring) {
-        ring.visible = s.pinching || s.grabbing
+        ring.visible = holo && (s.pinching || s.grabbing)
         ring.position.copy(point)
         ring.quaternion.copy(camera.quaternion)
         ring.scale.setScalar((S / 10) * (s.grabbing ? 2.6 : 1.8))
@@ -269,9 +309,11 @@ export function VirtualHands({ onTogglePause, onReset, onState }: Props) {
         panBy(grabber.point.clone().sub(s.prevPoint))
         // rotate with the hand: apply this frame's change in hand orientation
         tmp.dq.copy(grabber.quat).multiply(s.prevQuat.clone().invert())
-        view.quat.premultiply(tmp.dq).normalize()
+        if (Number.isFinite(tmp.dq.x + tmp.dq.y + tmp.dq.z + tmp.dq.w)) {
+          view.quat.premultiply(tmp.dq).normalize()
+          s.prevQuat.copy(grabber.quat)
+        }
         s.prevPoint.copy(grabber.point)
-        s.prevQuat.copy(grabber.quat)
         action = 'grab'
       }
     }
@@ -289,6 +331,15 @@ export function VirtualHands({ onTogglePause, onReset, onState }: Props) {
 
   return (
     <group>
+      {style === 'realistic' && (
+        wantReal && !realFailed && (
+          <ModelErrorBoundary onError={() => setRealFailed(true)}>
+            <Suspense fallback={null}>
+              <RealisticHands count={MAX_HANDS} apiRef={realApi} onReady={(ok) => (realReady.current = ok)} />
+            </Suspense>
+          </ModelErrorBoundary>
+        )
+      )}
       {slots.map((_, i) => (
         <group key={i} ref={(g) => void (groupRefs.current[i] = g)} visible={false} renderOrder={10}>
           <instancedMesh ref={(m) => void (jointRefs.current[i] = m)} args={[undefined, undefined, 21]} frustumCulled={false}>

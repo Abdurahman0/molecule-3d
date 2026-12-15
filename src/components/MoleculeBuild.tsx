@@ -134,7 +134,7 @@ export function MoleculeBuild({ molecule, clock, showLabels, showDipole }: Props
         const col = cpkColor(a.el)
         return (
           <group key={`${molecule.id}-a${i}`} ref={(el) => void (atomRefs.current[i] = el)} visible={false}>
-            <mesh castShadow>
+            <mesh castShadow receiveShadow>
               <sphereGeometry args={[r, 40, 40]} />
               <meshPhysicalMaterial color={col} roughness={0.25} metalness={0.05} clearcoat={0.8} clearcoatRoughness={0.2}
                 emissive={col} emissiveIntensity={0.12} />
